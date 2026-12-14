@@ -1,5 +1,7 @@
 <div align="center">
 
+> Personal fork of [kunkun9527/rpiv-ask-user-question-lean](https://github.com/kunkun9527/rpiv-ask-user-question-lean): restores a strong ask-first trigger (ask before executing when underspecified; multiple rounds welcome) and the label/header length limits in the guidelines. Runtime is unchanged upstream. Install from a local checkout with `npm ci && pi install .`
+
 # rpiv-ask-user-question-lean
 
 **Let Pi ask you structured questions, with a much shorter tool prompt.**

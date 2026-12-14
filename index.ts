@@ -22,17 +22,17 @@ function decorateWithCollapsedDisplay<T extends CollapsedDisplayTool>(tool: T): 
 }
 
 const TOOL_DESCRIPTION =
-	"Ask 1-4 structured questions when a required user decision is unclear.";
+	"Ask 1-4 structured questions whenever the request is underspecified. Before executing, if goals, scope, approach, or acceptance criteria are not concrete, ask first instead of guessing and starting work.";
 
 const PROMPT_SNIPPET = "";
 
 const PROMPT_GUIDELINES = [
-	"ask_user_question: Each question needs 2-4 options. Put recommendations first with (Recommended); never add Other or Type something. Use multiSelect only for nonexclusive choices and preview only for useful single-select visual comparisons.",
+	"ask_user_question: Prefer asking over assuming. When a task could go several ways, present the plan choices and get a decision before executing; asking in several rounds is fine. Each question needs 2-4 options with label <=60 chars and header <=16 chars. Put recommendations first with (Recommended); never add Other or Type something. Use multiSelect only for nonexclusive choices and preview only for useful single-select visual comparisons.",
 ];
 
 // RPC hosts such as Codex cannot display previews, so the model is told not to send them there.
 const RPC_PROMPT_GUIDELINES = [
-	"ask_user_question: Each question needs 2-4 options. Put recommendations first with (Recommended); never add Other or Type something. Use multiSelect only for nonexclusive choices. Never use preview; this host cannot display it.",
+	"ask_user_question: Prefer asking over assuming; get a decision before executing when the task could go several ways, in several rounds if needed. Each question needs 2-4 options with label <=60 chars and header <=16 chars. Put recommendations first with (Recommended); never add Other or Type something. Use multiSelect only for nonexclusive choices. Never use preview; this host cannot display it.",
 ];
 
 // Mirrors upstream tool/types.ts MAX_HEADER_LENGTH (not exported); a test pins it to the real schema.

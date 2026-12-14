@@ -1,20 +1,17 @@
 {
-  "name": "@ssk_dev/rpiv-ask-user-question-lean",
+  "name": "rpiv-ask-user-question-lean",
   "version": "2.16.0",
   "type": "module",
-  "description": "Lean Pi version of rpiv-ask-user-question: the full interactive questionnaire with a much shorter tool prompt.",
+  "description": "Lean Pi ask-user-question with a strong ask-first trigger. Personal fork of kunkun9527/rpiv-ask-user-question-lean.",
   "license": "MIT",
-  "publishConfig": {
-    "access": "public"
-  },
-  "author": "kunkun9527",
+  "author": "SHAWNSVAN",
   "repository": {
     "type": "git",
-    "url": "git+https://github.com/kunkun9527/rpiv-ask-user-question-lean.git"
+    "url": "git+https://github.com/SHAWNSVAN/rpiv-ask-user-question-lean.git"
   },
-  "homepage": "https://github.com/kunkun9527/rpiv-ask-user-question-lean#readme",
+  "homepage": "https://github.com/SHAWNSVAN/rpiv-ask-user-question-lean#readme",
   "bugs": {
-    "url": "https://github.com/kunkun9527/rpiv-ask-user-question-lean/issues"
+    "url": "https://github.com/SHAWNSVAN/rpiv-ask-user-question-lean/issues"
   },
   "keywords": [
     "pi-package",
@@ -55,5 +52,6 @@
     "extensions": [
       "./index.ts"
     ]
-  }
+  },
+  "private": true
 }

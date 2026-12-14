@@ -48,7 +48,8 @@ test("registers a compact ask_user_question tool while preserving the safety gui
 
   assert.deepEqual(pi.tools.map((tool) => tool.name), ["ask_user_question"]);
   const tool = pi.tools[0];
-  assert.equal(tool.description, "Ask 1-4 structured questions when a required user decision is unclear.");
+  assert.match(tool.description, /whenever the request is underspecified/);
+  assert.match(tool.description, /ask first instead of guessing/);
   assert.equal(tool.promptSnippet, "");
   assert.equal(tool.promptGuidelines.length, 1);
   assert.deepEqual(findDescriptions(tool.parameters), []);

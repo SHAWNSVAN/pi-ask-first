@@ -1,5 +1,7 @@
 <div align="center">
 
+> 个人 fork，源自 [kunkun9527/rpiv-ask-user-question-lean](https://github.com/kunkun9527/rpiv-ask-user-question-lean)：恢复强触发（需求不具体时先问再执行，多轮提问欢迎），guidelines 补回 label/header 长度限制。运行时仍是上游原版。本地安装：`npm ci && pi install .`
+
 # rpiv-ask-user-question-lean
 
 **让 Pi 用结构化问题向你确认，工具说明短得多。**
