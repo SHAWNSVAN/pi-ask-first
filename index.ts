@@ -271,6 +271,63 @@ function withRpcCards<C extends { mode?: string; ui: DialogUI }>(ctx: C, params:
 	});
 }
 
+// Ask-first guard: prompt wording alone does not stop a heads-down model from
+// executing silently, so enforcement lives in a tool_call hook. On the first
+// user turn of a session, mutating tools and subagent dispatch are blocked
+// until ask_user_question has been called; read-only exploration stays
+// allowed, and later turns are unrestricted. Bypass: the user says
+// no-ask/direct, or this is a dispatched session (prompt points at a
+// docs/units|tasks file), where asking the user would cross layers.
+const GUARD_READONLY_TOOLS = new Set(["read", "grep", "find", "ls", "ask_user_question"]);
+const GUARD_BYPASS = /不用问|别问|不要问|直接做|直接干|直接执行|照做|闷头/;
+const GUARD_DISPATCHED = /docs\/(units|tasks)\//;
+const GUARD_READONLY_BASH =
+	/^\s*(git\s+(status|log|diff|show|branch)|ls|cat|head|tail|wc|pwd|which|grep|rg|find|echo)\b/;
+
+function isReadonlyBash(command: unknown): boolean {
+	if (typeof command !== "string") return false;
+	if (/[>|;&`]|\$\(/.test(command)) return false;
+	return GUARD_READONLY_BASH.test(command);
+}
+
+export function registerAskGuard(pi: ExtensionAPI): void {
+	let asked = false;
+	let bypass = false;
+	let firstTurn = true;
+
+	pi.on("session_start", (_event, ctx) => {
+		asked = false;
+		bypass = false;
+		// A resumed session with prior user messages is past its first turn.
+		firstTurn = !ctx.sessionManager
+			.getBranch()
+			.some((entry) => entry.type === "message" && entry.message.role === "user");
+	});
+
+	pi.on("before_agent_start", (event) => {
+		if (event.messageType !== "user") return;
+		asked = false;
+		bypass =
+			!firstTurn || GUARD_BYPASS.test(event.prompt) || GUARD_DISPATCHED.test(event.prompt);
+		firstTurn = false;
+	});
+
+	pi.on("tool_call", (event) => {
+		if (event.toolName === "ask_user_question") {
+			asked = true;
+			return;
+		}
+		if (bypass || asked) return;
+		if (GUARD_READONLY_TOOLS.has(event.toolName)) return;
+		if (event.toolName === "bash" && isReadonlyBash(event.input?.command)) return;
+		return {
+			block: true,
+			reason:
+				"会话首轮还没有和用户对齐。先用 ask_user_question 确认目标、范围、做法和验收标准（可多轮问），再开始执行。只读探索不受此限；用户明说不用问时自动放行。",
+		};
+	});
+}
+
 export default function (pi: ExtensionAPI): void {
 	const leanPi = new Proxy(pi, {
 		get(target, property) {
@@ -299,6 +356,7 @@ export default function (pi: ExtensionAPI): void {
 	});
 
 	askUserQuestion(leanPi);
+	registerAskGuard(pi);
 	pi.on("before_agent_start", (event, ctx) => {
 		// Pi >= 1.x exposes per-tool guidelines here; older peers keep the default text.
 		const options = event.systemPromptOptions as { toolGuidelines?: Record<string, string[]> };
