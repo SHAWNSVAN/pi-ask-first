@@ -281,12 +281,21 @@ function withRpcCards<C extends { mode?: string; ui: DialogUI }>(ctx: C, params:
 const GUARD_READONLY_TOOLS = new Set(["read", "grep", "find", "ls", "ask_user_question"]);
 const GUARD_BYPASS = /不用问|别问|不要问|直接做|直接干|直接执行|照做|闷头/;
 const GUARD_DISPATCHED = /docs\/(units|tasks)\//;
+const GUARD_UNIT = /docs\/units\//;
+// No `find` (its -delete/-exec mutate) and no `git branch` (bare args
+// create/delete branches); the find tool covers read-only searching.
 const GUARD_READONLY_BASH =
-	/^\s*(git\s+(status|log|diff|show|branch)|ls|cat|head|tail|wc|pwd|which|grep|rg|find|echo)\b/;
+	/^\s*(git\s+(status|log|diff|show)|ls|cat|head|tail|wc|pwd|which|grep|rg|echo)\b/;
+// Flags that turn a nominally read-only command into a write or an exec:
+// git --output writes a file, --ext-diff/--textconv run configured drivers,
+// rg --pre/--hostname-bin run a command.
+const GUARD_BASH_WRITE_FLAGS = /--(output|ext-diff|textconv|pre|hostname-bin)\b/;
 
 function isReadonlyBash(command: unknown): boolean {
 	if (typeof command !== "string") return false;
-	if (/[>|;&`]|\$\(/.test(command)) return false;
+	// Newlines separate commands just like `;` does.
+	if (/[>|;&`\n\r]|\$\(/.test(command)) return false;
+	if (GUARD_BASH_WRITE_FLAGS.test(command)) return false;
 	return GUARD_READONLY_BASH.test(command);
 }
 
@@ -294,10 +303,14 @@ export function registerAskGuard(pi: ExtensionAPI): void {
 	let asked = false;
 	let bypass = false;
 	let firstTurn = true;
+	let planRequired = false;
+	let planned = false;
 
 	pi.on("session_start", (_event, ctx) => {
 		asked = false;
 		bypass = false;
+		planRequired = false;
+		planned = false;
 		// A resumed session with prior user messages is past its first turn.
 		firstTurn = !ctx.sessionManager
 			.getBranch()
@@ -309,6 +322,13 @@ export function registerAskGuard(pi: ExtensionAPI): void {
 		asked = false;
 		bypass =
 			!firstTurn || GUARD_BYPASS.test(event.prompt) || GUARD_DISPATCHED.test(event.prompt);
+		// An orchestrator dispatched with a Unit file never asks the user, so
+		// its plan must be visible instead: require a todo list before it
+		// starts mutating or dispatching. Skipped when no todo tool is loaded.
+		planRequired =
+			firstTurn && GUARD_UNIT.test(event.prompt) &&
+			(pi.getAllTools?.() ?? []).some((tool) => tool.name === "todo");
+		planned = false;
 		firstTurn = false;
 	});
 
@@ -316,6 +336,20 @@ export function registerAskGuard(pi: ExtensionAPI): void {
 		if (event.toolName === "ask_user_question") {
 			asked = true;
 			return;
+		}
+		if (event.toolName === "todo") {
+			const input = event.input as { action?: string; tasks?: unknown[]; subject?: string } | undefined;
+			if (input?.action === "create" || input?.tasks?.length || input?.subject) planned = true;
+			return;
+		}
+		if (planRequired && !planned) {
+			if (GUARD_READONLY_TOOLS.has(event.toolName)) return;
+			if (event.toolName === "bash" && isReadonlyBash(event.input?.command)) return;
+			return {
+				block: true,
+				reason:
+					"先把计划写出来：用 todo 工具建任务清单（拆分、顺序、依赖），再开始执行或派活。只读探索不受此限。",
+			};
 		}
 		if (bypass || asked) return;
 		if (GUARD_READONLY_TOOLS.has(event.toolName)) return;
