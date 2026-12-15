@@ -28,7 +28,7 @@ test("armed turn blocks mutating tools before ask, allows read-only", () => {
 	assert.equal(h.call("read")?.block, undefined);
 	assert.equal(h.call("bash", { command: "git status" })?.block, undefined);
 	// Read-only retrieval passes: context-mode search/resume, web search/fetch.
-	for (const tool of ["ctx_search", "ctx_resume", "web_search", "code_search", "fetch_content", "get_search_content", "source_check"]) {
+	for (const tool of ["ctx_search", "ctx_resume", "web_search", "code_search", "fetch_content", "get_search_content", "source_check", "web_access", "acp_context", "codegraph_explore"]) {
 		assert.equal(h.call(tool)?.block, undefined, tool);
 	}
 	// Code execution and todo wait until after asking.
@@ -70,6 +70,8 @@ test("wide triggers arm the wall on any turn", () => {
 test("bypass markers override triggers; dispatched sessions never arm", () => {
 	const h = harness();
 	h.turn("不用先问我，直接做");
+	h.turn("确认一下，但不用提问");
+	assert.equal(h.call("edit")?.block, undefined);
 	assert.equal(h.call("edit")?.block, undefined);
 	h.turn("按 docs/units/expedition-bench-split.md 工作，先对齐范围");
 	assert.equal(h.call("edit")?.block, undefined);
@@ -111,6 +113,9 @@ test("read-only bash whitelist has no write/exec escape", () => {
 	// Help/version/list inspection of known CLIs passes.
 	for (const command of [
 		"pi --help", "pi -h", "pi --version", "pi list", "pi mcp list",
+		// rtk rewrites readonly commands before this guard sees them.
+		"rtk git status", "rtk ls", "rtk grep foo bar", "rtk rg foo",
+		"rtk read README.md", "rtk read file --head-lines 20",
 		"pi install --help", "orca --help", "orca agent list --json",
 		"orca worktree list --json", "orca terminal list",
 		"orca status --json", "orca worktree ps --json",
@@ -124,6 +129,7 @@ test("read-only bash whitelist has no write/exec escape", () => {
 		"orca agent launch --agent pi", "orca worktree create --name x",
 		"orca terminal send --text hi", "godot --headless -s run.gd",
 		"./script.sh --help", "pi --help; rm -rf x", "pi list --output=/tmp/x",
+		"rtk read file --head-lines 500", "rtk git checkout -- .",
 	]) {
 		assert.equal(h.call("bash", { command })?.block, true, command);
 	}
