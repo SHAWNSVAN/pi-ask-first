@@ -297,6 +297,7 @@ const GUARD_READONLY_TOOLS = new Set([
 	"fetch_content",
 	"get_search_content",
 	"source_check",
+	"codegraph_explore",
 ]);
 const GUARD_TRIGGER =
 	/先问|问我|提问|对齐|确认一下|先确认|商量|讨论一下|先讨论|ask me|ask questions|clarify/i;
