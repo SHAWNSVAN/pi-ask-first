@@ -26,8 +26,19 @@ test("blocks mutating tools before ask, allows read-only", () => {
 	assert.equal(h.call("bash", { command: "cat a | tee b" })?.block, true);
 	assert.equal(h.call("read")?.block, undefined);
 	assert.equal(h.call("bash", { command: "git status" })?.block, undefined);
+	// Read-only retrieval passes: context-mode search/resume, web search/fetch.
+	for (const tool of ["ctx_search", "ctx_resume", "web_search", "code_search", "fetch_content", "get_search_content", "source_check"]) {
+		assert.equal(h.call(tool)?.block, undefined, tool);
+	}
+	// Code execution and todo wait until after asking.
+	assert.equal(h.call("ctx_execute")?.block, true);
+	assert.equal(h.call("ctx_batch")?.block, true);
+	assert.equal(h.call("ctx_index")?.block, true);
+	assert.equal(h.call("todo", { action: "create", tasks: [{ subject: "拆分" }] })?.block, true);
 	h.call("ask_user_question");
 	assert.equal(h.call("edit")?.block, undefined);
+	assert.equal(h.call("ctx_execute")?.block, undefined);
+	assert.equal(h.call("todo", { action: "create", tasks: [{ subject: "拆分" }] })?.block, undefined);
 });
 
 test("bypass markers and dispatched sessions", () => {
@@ -50,26 +61,14 @@ test("only the first turn is guarded", () => {
 	assert.equal(h.call("edit")?.block, undefined);
 });
 
-test("orchestrator unit session must publish a todo plan first", () => {
+test("dispatched unit session bypasses ask guard entirely", () => {
+	// No plan enforcement here: the todo fork's plan guard owns that.
 	const h = harness(["todo"]);
 	h.turn("按 docs/units/expedition-bench-split.md 工作");
 	assert.equal(h.call("read")?.block, undefined);
-	assert.equal(h.call("bash", { command: "git status" })?.block, undefined);
-	assert.equal(h.call("edit")?.block, true);
-	assert.equal(h.call("subagent")?.block, true);
-	assert.equal(h.call("bash", { command: "orca worktree create x" })?.block, true);
-	h.call("todo", { action: "create", tasks: [{ subject: "拆分" }] });
 	assert.equal(h.call("edit")?.block, undefined);
 	assert.equal(h.call("subagent")?.block, undefined);
-});
-
-test("plan guard skipped without todo tool or for task sessions", () => {
-	const noTodo = harness();
-	noTodo.turn("按 docs/units/expedition-bench-split.md 工作");
-	assert.equal(noTodo.call("edit")?.block, undefined);
-	const executor = harness(["todo"]);
-	executor.turn("按 docs/tasks/split-bench.md 工作");
-	assert.equal(executor.call("edit")?.block, undefined);
+	assert.equal(h.call("todo", { action: "create", tasks: [{ subject: "拆分" }] })?.block, undefined);
 });
 
 test("read-only bash whitelist has no write/exec escape", () => {
@@ -86,4 +85,23 @@ test("read-only bash whitelist has no write/exec escape", () => {
 	// Plain read-only still passes.
 	assert.equal(h.call("bash", { command: "git diff --stat" })?.block, undefined);
 	assert.equal(h.call("bash", { command: "rg -n pattern src/" })?.block, undefined);
+	// Help/version/list inspection of known CLIs passes.
+	for (const command of [
+		"pi --help", "pi -h", "pi --version", "pi list", "pi mcp list",
+		"pi install --help", "orca --help", "orca agent list --json",
+		"orca worktree list --json", "orca terminal list",
+		"orca status --json", "orca worktree ps --json",
+		"godot --help", "godot --version", "godot4 --version",
+	]) {
+		assert.equal(h.call("bash", { command })?.block, undefined, command);
+	}
+	// Mutating subcommands and generic --help execution stay blocked.
+	for (const command of [
+		"pi install npm:x", "pi update", "pi config", "pi remove npm:x",
+		"orca agent launch --agent pi", "orca worktree create --name x",
+		"orca terminal send --text hi", "godot --headless -s run.gd",
+		"./script.sh --help", "pi --help; rm -rf x", "pi list --output=/tmp/x",
+	]) {
+		assert.equal(h.call("bash", { command })?.block, true, command);
+	}
 });

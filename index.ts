@@ -278,10 +278,27 @@ function withRpcCards<C extends { mode?: string; ui: DialogUI }>(ctx: C, params:
 // allowed, and later turns are unrestricted. Bypass: the user says
 // no-ask/direct, or this is a dispatched session (prompt points at a
 // docs/units|tasks file), where asking the user would cross layers.
-const GUARD_READONLY_TOOLS = new Set(["read", "grep", "find", "ls", "ask_user_question"]);
+// Read-only retrieval passes before asking: local exploration, context-mode
+// search/resume, and web search/fetch. Code-running tools (ctx_execute,
+// ctx_batch, bash beyond the whitelist below) and todo stay blocked until
+// the user has been asked. Plan enforcement for dispatched Unit sessions
+// lives in the todo fork, not here.
+const GUARD_READONLY_TOOLS = new Set([
+	"read",
+	"grep",
+	"find",
+	"ls",
+	"ask_user_question",
+	"ctx_search",
+	"ctx_resume",
+	"web_search",
+	"code_search",
+	"fetch_content",
+	"get_search_content",
+	"source_check",
+]);
 const GUARD_BYPASS = /不用问|别问|不要问|直接做|直接干|直接执行|照做|闷头/;
 const GUARD_DISPATCHED = /docs\/(units|tasks)\//;
-const GUARD_UNIT = /docs\/units\//;
 // No `find` (its -delete/-exec mutate) and no `git branch` (bare args
 // create/delete branches); the find tool covers read-only searching.
 const GUARD_READONLY_BASH =
@@ -290,27 +307,39 @@ const GUARD_READONLY_BASH =
 // git --output writes a file, --ext-diff/--textconv run configured drivers,
 // rg --pre/--hostname-bin run a command.
 const GUARD_BASH_WRITE_FLAGS = /--(output|ext-diff|textconv|pre|hostname-bin)\b/;
+// Help/version/list inspection of the known CLIs in this setup. Named
+// binaries only: a generic "--help passes" rule would execute any script
+// that ignores the flag. Mutating subcommands (pi install/update/config,
+// orca agent launch/worktree create/terminal send, godot runs) stay blocked.
+const GUARD_READONLY_CLI = new RegExp(
+	"^\\s*(?:" +
+		"(?:pi|orca|orca-ide)(?:\\s+[\\w-]+){0,2}\\s+(?:--help|-h)" +
+		"|(?:pi|orca|orca-ide|godot|godot4)\\s+(?:--version|-v)" +
+		"|godot4?\\s+(?:--help|-h)" +
+		"|pi\\s+(?:mcp\\s+)?list(?:\\s+\\S+)*" +
+		"|orca(?:-ide)?\\s+status(?:\\s+\\S+)*" +
+		"|orca(?:-ide)?\\s+(?:agent|worktree|terminal|repo|automations|host|tab|emulator)\\s+list(?:\\s+\\S+)*" +
+		"|orca(?:-ide)?\\s+agent\\s+installed(?:\\s+\\S+)*" +
+		"|orca(?:-ide)?\\s+worktree\\s+(?:ps|current)(?:\\s+\\S+)*" +
+		")\\s*$",
+);
 
 function isReadonlyBash(command: unknown): boolean {
 	if (typeof command !== "string") return false;
 	// Newlines separate commands just like `;` does.
 	if (/[>|;&`\n\r]|\$\(/.test(command)) return false;
 	if (GUARD_BASH_WRITE_FLAGS.test(command)) return false;
-	return GUARD_READONLY_BASH.test(command);
+	return GUARD_READONLY_BASH.test(command) || GUARD_READONLY_CLI.test(command);
 }
 
 export function registerAskGuard(pi: ExtensionAPI): void {
 	let asked = false;
 	let bypass = false;
 	let firstTurn = true;
-	let planRequired = false;
-	let planned = false;
 
 	pi.on("session_start", (_event, ctx) => {
 		asked = false;
 		bypass = false;
-		planRequired = false;
-		planned = false;
 		// A resumed session with prior user messages is past its first turn.
 		firstTurn = !ctx.sessionManager
 			.getBranch()
@@ -322,13 +351,6 @@ export function registerAskGuard(pi: ExtensionAPI): void {
 		asked = false;
 		bypass =
 			!firstTurn || GUARD_BYPASS.test(event.prompt) || GUARD_DISPATCHED.test(event.prompt);
-		// An orchestrator dispatched with a Unit file never asks the user, so
-		// its plan must be visible instead: require a todo list before it
-		// starts mutating or dispatching. Skipped when no todo tool is loaded.
-		planRequired =
-			firstTurn && GUARD_UNIT.test(event.prompt) &&
-			(pi.getAllTools?.() ?? []).some((tool) => tool.name === "todo");
-		planned = false;
 		firstTurn = false;
 	});
 
@@ -336,20 +358,6 @@ export function registerAskGuard(pi: ExtensionAPI): void {
 		if (event.toolName === "ask_user_question") {
 			asked = true;
 			return;
-		}
-		if (event.toolName === "todo") {
-			const input = event.input as { action?: string; tasks?: unknown[]; subject?: string } | undefined;
-			if (input?.action === "create" || input?.tasks?.length || input?.subject) planned = true;
-			return;
-		}
-		if (planRequired && !planned) {
-			if (GUARD_READONLY_TOOLS.has(event.toolName)) return;
-			if (event.toolName === "bash" && isReadonlyBash(event.input?.command)) return;
-			return {
-				block: true,
-				reason:
-					"先把计划写出来：用 todo 工具建任务清单（拆分、顺序、依赖），再开始执行或派活。只读探索不受此限。",
-			};
 		}
 		if (bypass || asked) return;
 		if (GUARD_READONLY_TOOLS.has(event.toolName)) return;
