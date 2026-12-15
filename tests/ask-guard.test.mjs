@@ -5,11 +5,12 @@ import { createJiti } from "jiti";
 const jiti = createJiti(import.meta.url, { moduleCache: false });
 const { registerAskGuard } = await jiti.import("../index.ts");
 
-function harness(tools = []) {
+function harness(activeTools = ["ask_user_question", "edit", "read"]) {
 	const handlers = {};
 	registerAskGuard({
 		on: (name, fn) => { handlers[name] = fn; },
-		getAllTools: () => tools.map((name) => ({ name })),
+		getActiveTools: () => activeTools,
+		getAllTools: () => activeTools.map((name) => ({ name })),
 	});
 	return {
 		turn: (prompt) => handlers.before_agent_start({ messageType: "user", prompt }),
@@ -17,9 +18,9 @@ function harness(tools = []) {
 	};
 }
 
-test("blocks mutating tools before ask, allows read-only", () => {
+test("armed turn blocks mutating tools before ask, allows read-only", () => {
 	const h = harness();
-	h.turn("帮我把战斗系统改一下");
+	h.turn("先问我几个问题，再改战斗系统");
 	assert.equal(h.call("edit")?.block, true);
 	assert.equal(h.call("subagent")?.block, true);
 	assert.equal(h.call("bash", { command: "rm -rf x" })?.block, true);
@@ -41,29 +42,51 @@ test("blocks mutating tools before ask, allows read-only", () => {
 	assert.equal(h.call("todo", { action: "create", tasks: [{ subject: "拆分" }] })?.block, undefined);
 });
 
-test("bypass markers and dispatched sessions", () => {
+test("no trigger, no wall: ordinary turns execute directly", () => {
+	// Regression: the old always-on first-turn wall deadlocked subagents.
 	const h = harness();
-	h.turn("不用问，直接做");
+	h.turn("帮我把战斗系统改一下");
 	assert.equal(h.call("edit")?.block, undefined);
-	h.turn("按 docs/units/expedition-bench-split.md 工作");
-	assert.equal(h.call("edit")?.block, undefined);
+	assert.equal(h.call("subagent")?.block, undefined);
+	assert.equal(h.call("ctx_execute")?.block, undefined);
+});
+
+test("wide triggers arm the wall on any turn", () => {
+	const h = harness();
+	for (const prompt of [
+		"先问我再动手", "提问吧", "先对齐一下", "确认一下再改",
+		"我们商量一下", "讨论一下再做", "ask me first",
+	]) {
+		h.turn(prompt);
+		assert.equal(h.call("edit")?.block, true, prompt);
+		h.call("ask_user_question");
+		assert.equal(h.call("edit")?.block, undefined, prompt);
+	}
+	// A later ordinary turn is unrestricted again.
 	h.turn("再改一个地方");
 	assert.equal(h.call("write")?.block, undefined);
 });
 
-test("only the first turn is guarded", () => {
+test("bypass markers override triggers; dispatched sessions never arm", () => {
 	const h = harness();
-	h.turn("帮我把战斗系统改一下");
-	assert.equal(h.call("edit")?.block, true);
-	h.call("ask_user_question");
+	h.turn("不用先问我，直接做");
 	assert.equal(h.call("edit")?.block, undefined);
-	h.turn("再改一个地方");
+	h.turn("按 docs/units/expedition-bench-split.md 工作，先对齐范围");
 	assert.equal(h.call("edit")?.block, undefined);
+	assert.equal(h.call("subagent")?.block, undefined);
+});
+
+test("never arms when ask_user_question is not an active tool", () => {
+	// Executor sessions disallow ask_user_question; arming there deadlocks.
+	const h = harness(["edit", "read", "bash"]);
+	h.turn("先问我几个问题再改");
+	assert.equal(h.call("edit")?.block, undefined);
+	assert.equal(h.call("bash", { command: "rm -rf x" })?.block, undefined);
 });
 
 test("dispatched unit session bypasses ask guard entirely", () => {
 	// No plan enforcement here: the todo fork's plan guard owns that.
-	const h = harness(["todo"]);
+	const h = harness(["ask_user_question", "todo"]);
 	h.turn("按 docs/units/expedition-bench-split.md 工作");
 	assert.equal(h.call("read")?.block, undefined);
 	assert.equal(h.call("edit")?.block, undefined);
@@ -73,7 +96,7 @@ test("dispatched unit session bypasses ask guard entirely", () => {
 
 test("read-only bash whitelist has no write/exec escape", () => {
 	const h = harness();
-	h.turn("帮我把战斗系统改一下");
+	h.turn("先问我，再改战斗系统");
 	// Newline separates commands like `;` does.
 	assert.equal(h.call("bash", { command: "cat a\nrm -rf x" })?.block, true);
 	// find -delete / git branch mutate despite looking read-only.

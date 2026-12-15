@@ -271,18 +271,19 @@ function withRpcCards<C extends { mode?: string; ui: DialogUI }>(ctx: C, params:
 	});
 }
 
-// Ask-first guard: prompt wording alone does not stop a heads-down model from
-// executing silently, so enforcement lives in a tool_call hook. On the first
-// user turn of a session, mutating tools and subagent dispatch are blocked
-// until ask_user_question has been called; read-only exploration stays
-// allowed, and later turns are unrestricted. Bypass: the user says
-// no-ask/direct, or this is a dispatched session (prompt points at a
-// docs/units|tasks file), where asking the user would cross layers.
-// Read-only retrieval passes before asking: local exploration, context-mode
-// search/resume, and web search/fetch. Code-running tools (ctx_execute,
-// ctx_batch, bash beyond the whitelist below) and todo stay blocked until
-// the user has been asked. Plan enforcement for dispatched Unit sessions
-// lives in the todo fork, not here.
+// Ask guard: opt-in per user turn. An always-on first-turn wall deadlocked
+// subagents (executor has ask_user_question disallowed, so it could neither
+// ask nor mutate), so the wall only arms when the user explicitly asks to be
+// questioned first; that turn, mutating tools and subagent dispatch are
+// blocked until ask_user_question has been called, read-only exploration
+// stays allowed, and other turns are unrestricted. Never arms for a
+// dispatched session (prompt points at a docs/units|tasks file, asking would
+// cross layers), when the user says no-ask/direct, or when ask_user_question
+// is not in the active tool set. Read-only retrieval passes before asking:
+// local exploration, context-mode search/resume, and web search/fetch.
+// Code-running tools (ctx_execute, ctx_batch, bash beyond the whitelist
+// below) and todo stay blocked until the user has been asked. Plan
+// enforcement for dispatched Unit sessions lives in the todo fork, not here.
 const GUARD_READONLY_TOOLS = new Set([
 	"read",
 	"grep",
@@ -297,6 +298,8 @@ const GUARD_READONLY_TOOLS = new Set([
 	"get_search_content",
 	"source_check",
 ]);
+const GUARD_TRIGGER =
+	/先问|问我|提问|对齐|确认一下|先确认|商量|讨论一下|先讨论|ask me|ask questions|clarify/i;
 const GUARD_BYPASS = /不用问|别问|不要问|直接做|直接干|直接执行|照做|闷头/;
 const GUARD_DISPATCHED = /docs\/(units|tasks)\//;
 // No `find` (its -delete/-exec mutate) and no `git branch` (bare args
@@ -334,24 +337,33 @@ function isReadonlyBash(command: unknown): boolean {
 
 export function registerAskGuard(pi: ExtensionAPI): void {
 	let asked = false;
-	let bypass = false;
-	let firstTurn = true;
+	let armed = false;
 
-	pi.on("session_start", (_event, ctx) => {
-		asked = false;
-		bypass = false;
-		// A resumed session with prior user messages is past its first turn.
-		firstTurn = !ctx.sessionManager
-			.getBranch()
-			.some((entry) => entry.type === "message" && entry.message.role === "user");
-	});
+	// Structural anti-deadlock: a session without ask_user_question in its
+	// active set (e.g. executor, where it is disallowed) can never satisfy
+	// the wall, so it never arms there.
+	const askAvailable = (): boolean => {
+		try {
+			const active = pi.getActiveTools?.();
+			if (Array.isArray(active) && active.length > 0)
+				return active.includes("ask_user_question");
+			const all = pi.getAllTools?.();
+			if (Array.isArray(all) && all.length > 0)
+				return all.some((tool) => tool.name === "ask_user_question");
+		} catch {
+			// Fall through: assume available rather than silently disarming.
+		}
+		return true;
+	};
 
 	pi.on("before_agent_start", (event) => {
 		if (event.messageType !== "user") return;
 		asked = false;
-		bypass =
-			!firstTurn || GUARD_BYPASS.test(event.prompt) || GUARD_DISPATCHED.test(event.prompt);
-		firstTurn = false;
+		armed =
+			GUARD_TRIGGER.test(event.prompt) &&
+			!GUARD_BYPASS.test(event.prompt) &&
+			!GUARD_DISPATCHED.test(event.prompt) &&
+			askAvailable();
 	});
 
 	pi.on("tool_call", (event) => {
@@ -359,13 +371,13 @@ export function registerAskGuard(pi: ExtensionAPI): void {
 			asked = true;
 			return;
 		}
-		if (bypass || asked) return;
+		if (!armed || asked) return;
 		if (GUARD_READONLY_TOOLS.has(event.toolName)) return;
 		if (event.toolName === "bash" && isReadonlyBash(event.input?.command)) return;
 		return {
 			block: true,
 			reason:
-				"会话首轮还没有和用户对齐。先用 ask_user_question 确认目标、范围、做法和验收标准（可多轮问），再开始执行。只读探索不受此限；用户明说不用问时自动放行。",
+				"用户要求先提问对齐。先用 ask_user_question 确认目标、范围、做法和验收标准（可多轮问），再开始执行。只读探索不受此限。",
 		};
 	});
 }
