@@ -1,6 +1,7 @@
 import type { ExtensionAPI } from "@earendil-works/pi-coding-agent";
 import askUserQuestion from "@juicesharp/rpiv-ask-user-question";
 import { registerStrings, scope } from "@juicesharp/rpiv-i18n";
+import { CONVENTIONS, DISPATCHED_PATH } from "./conventions.ts";
 const COLLAPSED_DISPLAY_SERVICE = Symbol.for(
 	"@local/pi-collapsed-tools.display-service.v1",
 );
@@ -284,37 +285,18 @@ function withRpcCards<C extends { mode?: string; ui: DialogUI }>(ctx: C, params:
 // Code-running tools (ctx_execute, ctx_batch, bash beyond the whitelist
 // below) and todo stay blocked until the user has been asked. Plan
 // enforcement for dispatched Unit sessions lives in the todo fork, not here.
-const GUARD_READONLY_TOOLS = new Set([
-	"read",
-	"grep",
-	"find",
-	"ls",
-	"ask_user_question",
-	"ctx_search",
-	"ctx_resume",
-	"web_search",
-	"code_search",
-	"fetch_content",
-	"get_search_content",
-	"source_check",
-	"codegraph_explore",
-	"web_access",
-	"acp_context",
-	// Deferred-tool loader (pi-docs-slim lean-tools): loading is harmless,
-	// the loaded tool still faces this guard when called.
-	"load_tools",
-]);
+const GUARD_READONLY_TOOLS = new Set<string>(CONVENTIONS.tools.readonly);
 const GUARD_TRIGGER =
 	/先问|问我|提问|对齐|确认一下|先确认|商量|讨论一下|先讨论|ask me|ask questions|clarify/i;
 const GUARD_BYPASS = /不用问|别问|不要问|不用提问|别提问|不要提问|直接做|直接干|直接执行|照做|闷头/;
-const GUARD_DISPATCHED = /docs\/(units|tasks)\//;
+const GUARD_DISPATCHED = DISPATCHED_PATH;
 // No `find` (its -delete/-exec mutate) and no `git branch` (bare args
 // create/delete branches); the find tool covers read-only searching.
 const GUARD_READONLY_BASH =
 	/^\s*(?:rtk\s+)?(git\s+(status|log|diff|show)|ls|cat|head|tail|wc|pwd|which|grep|rg|echo)\b/;
 // rtk rewrites cat/head into `rtk read <file> [--head-lines N]` before this
 // guard runs (rtk is a user extension, loaded before packages).
-const GUARD_RTK_READ = /^\s*rtk\s+read\s+\S+(?:\s+--head-lines\s+(\d+))?\s*$/;
+const GUARD_RTK_READ = new RegExp(CONVENTIONS.patterns.rtkRead);
 // Flags that turn a nominally read-only command into a write or an exec:
 // git --output writes a file, --ext-diff/--textconv run configured drivers,
 // rg --pre/--hostname-bin run a command.
@@ -342,7 +324,7 @@ function isReadonlyBash(command: unknown): boolean {
 	if (/[>|;&`\n\r]|\$\(/.test(command)) return false;
 	if (GUARD_BASH_WRITE_FLAGS.test(command)) return false;
 	const rtkRead = command.match(GUARD_RTK_READ);
-	if (rtkRead) return rtkRead[1] === undefined || Number(rtkRead[1]) <= 80;
+	if (rtkRead) return rtkRead[1] === undefined || Number(rtkRead[1]) <= CONVENTIONS.thresholds.rtkReadMaxLines;
 	return GUARD_READONLY_BASH.test(command) || GUARD_READONLY_CLI.test(command);
 }
 
