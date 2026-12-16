@@ -300,6 +300,9 @@ const GUARD_READONLY_TOOLS = new Set([
 	"codegraph_explore",
 	"web_access",
 	"acp_context",
+	// Deferred-tool loader (pi-docs-slim lean-tools): loading is harmless,
+	// the loaded tool still faces this guard when called.
+	"load_tools",
 ]);
 const GUARD_TRIGGER =
 	/先问|问我|提问|对齐|确认一下|先确认|商量|讨论一下|先讨论|ask me|ask questions|clarify/i;

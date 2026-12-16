@@ -28,7 +28,7 @@ test("armed turn blocks mutating tools before ask, allows read-only", () => {
 	assert.equal(h.call("read")?.block, undefined);
 	assert.equal(h.call("bash", { command: "git status" })?.block, undefined);
 	// Read-only retrieval passes: context-mode search/resume, web search/fetch.
-	for (const tool of ["ctx_search", "ctx_resume", "web_search", "code_search", "fetch_content", "get_search_content", "source_check", "web_access", "acp_context", "codegraph_explore"]) {
+	for (const tool of ["ctx_search", "ctx_resume", "web_search", "code_search", "fetch_content", "get_search_content", "source_check", "web_access", "acp_context", "codegraph_explore", "load_tools"]) {
 		assert.equal(h.call(tool)?.block, undefined, tool);
 	}
 	// Code execution and todo wait until after asking.
