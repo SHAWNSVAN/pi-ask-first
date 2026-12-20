@@ -389,8 +389,41 @@ export default function (pi: ExtensionAPI): void {
 							promptGuidelines: PROMPT_GUIDELINES,
 							prepareArguments: (args: unknown) =>
 								prepareAskArguments(args, (value) => tool.prepareArguments?.(value as never) ?? value) as never,
-							execute: (id, params, signal, onUpdate, ctx) =>
-								tool.execute(id, params, signal, onUpdate, withRpcCards(ctx, params, signal)),
+							execute: async (id, params, signal, onUpdate, ctx) => {
+								// Upstream pins the question heading and scrolls only options,
+								// so a long question hides answers. Post full text to the
+								// transcript, show a short pointer in dialog, then restore the
+								// full question in the result so the model sees no truncation.
+								const questions = (params as any)?.questions;
+								const swaps: Array<[string, string]> = [];
+								let effective = params;
+								if (Array.isArray(questions) && questions.some((q: any) => typeof q?.question === "string" && q.question.length > 160)) {
+									effective = structuredClone(params);
+									for (const q of (effective as any).questions) {
+										if (typeof q?.question === "string" && q.question.length > 160) {
+											try {
+												pi.sendMessage(
+													{ customType: "ask-question-full", content: q.question, display: true },
+													{ triggerTurn: false },
+												);
+											} catch { /* transcript post is best-effort */ }
+											const short = `${q.question.slice(0, 120)}…（全文见上方消息）`;
+											swaps.push([short, q.question]);
+											q.question = short;
+										}
+									}
+								}
+								const result: any = await tool.execute(id, effective, signal, onUpdate, withRpcCards(ctx, effective, signal));
+								for (const [short, full] of swaps) {
+									for (const part of result?.content ?? []) {
+										if (typeof part?.text === "string") part.text = part.text.split(short).join(full);
+									}
+									for (const a of result?.details?.answers ?? []) {
+										if (a?.question === short) a.question = full;
+									}
+								}
+								return result;
+							},
 						}));
 					}
 					return target.registerTool(decorateWithCollapsedDisplay(tool));

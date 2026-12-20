@@ -8,11 +8,13 @@ const extension = (await jiti.import("../index.ts")).default;
 function createPi() {
   const tools = [];
   const handlers = new Map();
+  const sentMessages = [];
   const noOp = () => undefined;
   return new Proxy(
     {
       tools,
       handlers,
+      sentMessages,
       registerTool(tool) {
         tools.push(tool);
       },
@@ -20,6 +22,9 @@ function createPi() {
         const listeners = handlers.get(event) ?? [];
         listeners.push(handler);
         handlers.set(event, listeners);
+      },
+      sendMessage(message, options) {
+        sentMessages.push({ message, options });
       },
       getActiveTools: () => [],
       setActiveTools: noOp,
@@ -192,6 +197,50 @@ test("RPC cards stop after dismissal or abort", async () => {
   ], controller.signal);
   assert.equal(aborted.steps.length, 0);
   assert.equal(aborted.result.details.cancelled, true);
+});
+
+test("long questions post the full text and keep the dialog title short", async () => {
+  const longQuestion = "请说明这个边界条件应该如何处理，".repeat(12) + "?";
+  assert.ok(longQuestion.length > 160);
+  const pi = createPi();
+  extension(pi);
+
+  const calls = [];
+  const steps = [pick("○ 2.")];
+  const next = (kind, title, payload) => {
+    calls.push({ kind, title, payload });
+    const step = steps.shift();
+    assert.ok(step, `unexpected ${kind}: ${title}`);
+    return step.answer(payload);
+  };
+  const ui = {
+    async select(title, options) { return next("select", title, options); },
+    async input(title, placeholder) { return next("input", title, placeholder); },
+    notify() {},
+  };
+  const ctx = { hasUI: true, mode: "rpc", ui, cwd: process.cwd() };
+  const result = await pi.tools[0].execute(
+    "id",
+    { questions: [{ question: longQuestion, header: "Long", options }] },
+    undefined,
+    undefined,
+    ctx,
+  );
+
+  assert.equal(steps.length, 0);
+  assert.equal(pi.sentMessages.length, 1);
+  assert.equal(pi.sentMessages[0].message.customType, "ask-question-full");
+  assert.equal(pi.sentMessages[0].message.content, longQuestion);
+  assert.equal(pi.sentMessages[0].message.display, true);
+  assert.deepEqual(pi.sentMessages[0].options, { triggerTurn: false });
+
+  const title = calls[0].title;
+  assert.ok(!title.includes(longQuestion), "dialog title must not contain the full question");
+  assert.match(title, /全文见上方消息/);
+  assert.ok(title.length < 160, `dialog title is ${title.length} chars`);
+
+  assert.ok(result.content[0].text.includes(`"${longQuestion}"="B"`));
+  assert.equal(result.details.answers[0].question, longQuestion);
 });
 
 const { Value } = await import("typebox/value");
