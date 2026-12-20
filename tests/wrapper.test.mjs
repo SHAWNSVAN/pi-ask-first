@@ -243,6 +243,59 @@ test("long questions post the full text and keep the dialog title short", async 
   assert.equal(result.details.answers[0].question, longQuestion);
 });
 
+test("long questions with CRLF and bare CR restore the normalized question", async () => {
+  const cases = [
+    {
+      raw: "第一行内容需要确认。\r\n第二行内容需要确认。".repeat(8) + "？",
+      normalized: "第一行内容需要确认。\n第二行内容需要确认。".repeat(8) + "？",
+    },
+    {
+      raw: "请说明边界条件\r应该如何处理 ".repeat(12) + "?",
+      normalized: "请说明边界条件应该如何处理 ".repeat(12) + "?",
+    },
+  ];
+
+  for (const { raw, normalized } of cases) {
+    assert.ok(normalized.length > 160);
+    const pi = createPi();
+    extension(pi);
+
+    const calls = [];
+    const steps = [pick("○ 2.")];
+    const next = (kind, title, payload) => {
+      calls.push({ kind, title, payload });
+      const step = steps.shift();
+      assert.ok(step, `unexpected ${kind}: ${title}`);
+      return step.answer(payload);
+    };
+    const ui = {
+      async select(title, options) { return next("select", title, options); },
+      async input(title, placeholder) { return next("input", title, placeholder); },
+      notify() {},
+    };
+    const ctx = { hasUI: true, mode: "rpc", ui, cwd: process.cwd() };
+    const result = await pi.tools[0].execute(
+      "id",
+      { questions: [{ question: raw, header: "Long", options }] },
+      undefined,
+      undefined,
+      ctx,
+    );
+
+    assert.equal(steps.length, 0);
+    assert.equal(pi.sentMessages.length, 1, "full question enters the transcript once");
+    assert.equal(pi.sentMessages[0].message.content, normalized);
+    assert.equal(pi.sentMessages[0].message.display, true);
+
+    const title = calls[0].title;
+    assert.ok(!title.includes(normalized), "dialog title must not contain the full question");
+    assert.match(title, /全文见上方消息/);
+
+    assert.ok(result.content[0].text.includes(`"${normalized}"="B"`));
+    assert.equal(result.details.answers[0].question, normalized);
+  }
+});
+
 const { Value } = await import("typebox/value");
 const options = [
   { label: "A", description: "a" },

@@ -389,6 +389,10 @@ export function registerAskGuard(pi: ExtensionAPI): void {
 	});
 }
 
+function normalizeLineTerminators(text: string): string {
+	return text.replace(/\r\n/g, "\n").replace(/\r/g, "");
+}
+
 export default function (pi: ExtensionAPI): void {
 	const leanPi = new Proxy(pi, {
 		get(target, property) {
@@ -411,18 +415,21 @@ export default function (pi: ExtensionAPI): void {
 								const questions = (params as any)?.questions;
 								const swaps: Array<[string, string]> = [];
 								let effective = params;
-								if (Array.isArray(questions) && questions.some((q: any) => typeof q?.question === "string" && q.question.length > 160)) {
+								const isLong = (q: any) =>
+									typeof q?.question === "string" && normalizeLineTerminators(q.question).length > 160;
+								if (Array.isArray(questions) && questions.some(isLong)) {
 									effective = structuredClone(params);
 									for (const q of (effective as any).questions) {
-										if (typeof q?.question === "string" && q.question.length > 160) {
+										if (isLong(q)) {
+											const full = normalizeLineTerminators(q.question);
 											try {
 												pi.sendMessage(
-													{ customType: "ask-question-full", content: q.question, display: true },
+													{ customType: "ask-question-full", content: full, display: true },
 													{ triggerTurn: false },
 												);
 											} catch { /* transcript post is best-effort */ }
-											const short = `${q.question.slice(0, 120)}…（全文见上方消息）`;
-											swaps.push([short, q.question]);
+											const short = `${full.slice(0, 120)}…（全文见上方消息）`;
+											swaps.push([short, full]);
 											q.question = short;
 										}
 									}
