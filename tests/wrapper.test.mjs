@@ -81,7 +81,39 @@ test("keeps the provider-facing metadata within a compact budget", () => {
     promptGuidelines: tool.promptGuidelines,
   });
 
-  assert.ok(metadata.length <= 1600, `metadata is ${metadata.length} chars`);
+  assert.ok(metadata.length <= 1200, `metadata is ${metadata.length} chars`);
+});
+
+test("resident prompt strings keep every ask constraint while staying short", () => {
+  const pi = createPi();
+  extension(pi);
+  const tool = pi.tools[0];
+  const handler = pi.handlers.get("before_agent_start").at(-1);
+  const event = { systemPromptOptions: { toolGuidelines: { ask_user_question: [...tool.promptGuidelines] } } };
+  handler(event, { mode: "rpc" });
+  const defaultText = [tool.description, ...tool.promptGuidelines].join(" ");
+  const rpcGuideline = event.systemPromptOptions.toolGuidelines.ask_user_question.join(" ");
+  const rpcText = [tool.description, rpcGuideline].join(" ");
+
+  const shared = [
+    /ask first instead of guessing/i,
+    /2-4 options/,
+    /label <=60 chars/,
+    /header <=16 chars/,
+    /recommendations first with \(Recommended\)/,
+    /never add Other or Type something/,
+    /multiSelect only for nonexclusive choices/,
+  ];
+  for (const pattern of shared) {
+    assert.match(defaultText, pattern);
+    assert.match(rpcText, pattern);
+  }
+  assert.match(defaultText, /preview only for useful single-select visual comparisons/);
+  assert.match(rpcText, /Never use preview/);
+  assert.doesNotMatch(rpcText, /preview only/);
+  assert.ok(Buffer.byteLength(tool.description) <= 180);
+  assert.ok(Buffer.byteLength(tool.promptGuidelines[0]) <= 340);
+  assert.ok(Buffer.byteLength(rpcGuideline) <= 330);
 });
 
 function rpcRun(questions, steps, signal) {
