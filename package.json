@@ -1,6 +1,6 @@
 {
   "name": "@shawn-svan/pi-ask-first",
-  "version": "2.16.0",
+  "version": "0.1.0",
   "type": "module",
   "description": "Lean Pi ask-user-question with a strong ask-first trigger. Personal fork of kunkun9527/rpiv-ask-user-question-lean.",
   "license": "MIT",
