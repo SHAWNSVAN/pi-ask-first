@@ -17,7 +17,7 @@ A Pi extension for structured questions behind a compact tool prompt, with a per
 ## Install
 
 ```bash
-pi install npm:@shawsvan/pi-ask-first
+pi install npm:@shawn-svan/pi-ask-first
 # or
 pi install git:github.com/SHAWNSVAN/pi-ask-first
 # or from a local checkout (install dependencies first):

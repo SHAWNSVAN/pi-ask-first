@@ -1,5 +1,5 @@
 {
-  "name": "rpiv-ask-user-question-lean",
+  "name": "@shawn-svan/pi-ask-first",
   "version": "2.16.0",
   "type": "module",
   "description": "Lean Pi ask-user-question with a strong ask-first trigger. Personal fork of kunkun9527/rpiv-ask-user-question-lean.",
@@ -7,11 +7,11 @@
   "author": "SHAWNSVAN",
   "repository": {
     "type": "git",
-    "url": "git+https://github.com/SHAWNSVAN/rpiv-ask-user-question-lean.git"
+    "url": "git+https://github.com/SHAWNSVAN/pi-ask-first.git"
   },
-  "homepage": "https://github.com/SHAWNSVAN/rpiv-ask-user-question-lean#readme",
+  "homepage": "https://github.com/SHAWNSVAN/pi-ask-first#readme",
   "bugs": {
-    "url": "https://github.com/SHAWNSVAN/rpiv-ask-user-question-lean/issues"
+    "url": "https://github.com/SHAWNSVAN/pi-ask-first/issues"
   },
   "keywords": [
     "pi-package",
@@ -23,6 +23,7 @@
   "files": [
     "index.ts",
     "README.md",
+    "README.zh-CN.md",
     "LICENSE"
   ],
   "engines": {
@@ -53,5 +54,7 @@
       "./index.ts"
     ]
   },
-  "private": true
+  "publishConfig": {
+    "access": "public"
+  }
 }

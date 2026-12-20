@@ -17,7 +17,7 @@
 ## 安装
 
 ```bash
-pi install npm:@shawsvan/pi-ask-first
+pi install npm:@shawn-svan/pi-ask-first
 # 或
 pi install git:github.com/SHAWNSVAN/pi-ask-first
 # 或从本地 checkout 安装（需先安装依赖）：
