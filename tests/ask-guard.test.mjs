@@ -67,15 +67,12 @@ test("wide triggers arm the wall on any turn", () => {
 	assert.equal(h.call("write")?.block, undefined);
 });
 
-test("bypass markers override triggers; dispatched sessions never arm", () => {
+test("bypass markers override triggers", () => {
 	const h = harness();
 	h.turn("不用先问我，直接做");
 	h.turn("确认一下，但不用提问");
 	assert.equal(h.call("edit")?.block, undefined);
 	assert.equal(h.call("edit")?.block, undefined);
-	h.turn("按 docs/units/expedition-bench-split.md 工作，先对齐范围");
-	assert.equal(h.call("edit")?.block, undefined);
-	assert.equal(h.call("subagent")?.block, undefined);
 });
 
 test("never arms when ask_user_question is not an active tool", () => {
@@ -86,14 +83,14 @@ test("never arms when ask_user_question is not an active tool", () => {
 	assert.equal(h.call("bash", { command: "rm -rf x" })?.block, undefined);
 });
 
-test("dispatched unit session bypasses ask guard entirely", () => {
-	// No plan enforcement here: the todo fork's plan guard owns that.
-	const h = harness(["ask_user_question", "todo"]);
-	h.turn("按 docs/units/expedition-bench-split.md 工作");
+test("task-file-like prompt text does not disable the guard", () => {
+	const h = harness();
+	h.turn("按 docs/units/expedition-bench-split.md 工作，先对齐范围");
+	assert.equal(h.call("edit")?.block, true);
+	assert.equal(h.call("subagent")?.block, true);
 	assert.equal(h.call("read")?.block, undefined);
+	h.call("ask_user_question");
 	assert.equal(h.call("edit")?.block, undefined);
-	assert.equal(h.call("subagent")?.block, undefined);
-	assert.equal(h.call("todo", { action: "create", tasks: [{ subject: "拆分" }] })?.block, undefined);
 });
 
 test("read-only bash whitelist has no write/exec escape", () => {
@@ -119,6 +116,10 @@ test("read-only bash whitelist has no write/exec escape", () => {
 		"pi install --help", "orca --help", "orca agent list --json",
 		"orca worktree list --json", "orca terminal list",
 		"orca status --json", "orca worktree ps --json",
+		"herdr --help", "herdr --version", "herdr status",
+		"herdr agent list --json", "herdr pane list",
+		"herdr workspace list", "herdr worktree list",
+		"herdr tab list", "herdr session list",
 		"godot --help", "godot --version", "godot4 --version",
 	]) {
 		assert.equal(h.call("bash", { command })?.block, undefined, command);
@@ -128,6 +129,12 @@ test("read-only bash whitelist has no write/exec escape", () => {
 		"pi install npm:x", "pi update", "pi config", "pi remove npm:x",
 		"orca agent launch --agent pi", "orca worktree create --name x",
 		"orca terminal send --text hi", "godot --headless -s run.gd",
+		"herdr agent prompt --text hi", "herdr agent send-keys --key Enter",
+		"herdr agent start --agent pi", "herdr pane send-text hi",
+		"herdr pane run ls", "herdr pane split",
+		"herdr workspace create --name x", "herdr worktree create --name x",
+		"herdr session attach main", "herdr server stop", "herdr update",
+		"herdr send hi", "herdr spawn x",
 		"./script.sh --help", "pi --help; rm -rf x", "pi list --output=/tmp/x",
 		"rtk read file --head-lines 500", "rtk git checkout -- .",
 	]) {

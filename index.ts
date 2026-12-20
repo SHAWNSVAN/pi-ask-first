@@ -1,7 +1,6 @@
 import type { ExtensionAPI } from "@earendil-works/pi-coding-agent";
 import askUserQuestion from "@juicesharp/rpiv-ask-user-question";
 import { registerStrings, scope } from "@juicesharp/rpiv-i18n";
-import { CONVENTIONS, DISPATCHED_PATH } from "./conventions.ts";
 const COLLAPSED_DISPLAY_SERVICE = Symbol.for(
 	"@local/pi-collapsed-tools.display-service.v1",
 );
@@ -272,49 +271,65 @@ function withRpcCards<C extends { mode?: string; ui: DialogUI }>(ctx: C, params:
 	});
 }
 
-// Ask guard: opt-in per user turn. An always-on first-turn wall deadlocked
-// subagents (executor has ask_user_question disallowed, so it could neither
-// ask nor mutate), so the wall only arms when the user explicitly asks to be
-// questioned first; that turn, mutating tools and subagent dispatch are
-// blocked until ask_user_question has been called, read-only exploration
-// stays allowed, and other turns are unrestricted. Never arms for a
-// dispatched session (prompt points at a docs/units|tasks file, asking would
-// cross layers), when the user says no-ask/direct, or when ask_user_question
-// is not in the active tool set. Read-only retrieval passes before asking:
-// local exploration, context-mode search/resume, and web search/fetch.
-// Code-running tools (ctx_execute, ctx_batch, bash beyond the whitelist
-// below) and todo stay blocked until the user has been asked. Plan
-// enforcement for dispatched Unit sessions lives in the todo fork, not here.
-const GUARD_READONLY_TOOLS = new Set<string>(CONVENTIONS.tools.readonly);
+// Ask guard: opt-in per user turn. The wall arms only when this turn asks to
+// be questioned first (without an explicit no-ask override) and
+// ask_user_question is in the active tool set; that turn, mutating tools and
+// subagent dispatch are blocked until ask_user_question has been called,
+// read-only exploration stays allowed, and other turns are unrestricted. A
+// session without ask_user_question (e.g. a worker role where it is
+// disallowed) never arms, so it cannot deadlock. Read-only retrieval passes
+// before asking: local exploration, context-mode search/resume, and web
+// search/fetch. Code-running tools (ctx_execute, ctx_batch, bash beyond the
+// whitelist below) and todo stay blocked until the user has been asked.
+const GUARD_READONLY_TOOLS = new Set<string>([
+	"read",
+	"grep",
+	"find",
+	"ls",
+	"ask_user_question",
+	"ctx_search",
+	"ctx_resume",
+	"web_search",
+	"code_search",
+	"fetch_content",
+	"get_search_content",
+	"source_check",
+	"codegraph_explore",
+	"web_access",
+	"acp_context",
+	"load_tools",
+]);
 const GUARD_TRIGGER =
 	/先问|问我|提问|对齐|确认一下|先确认|商量|讨论一下|先讨论|ask me|ask questions|clarify/i;
 const GUARD_BYPASS = /不用问|别问|不要问|不用提问|别提问|不要提问|直接做|直接干|直接执行|照做|闷头/;
-const GUARD_DISPATCHED = DISPATCHED_PATH;
 // No `find` (its -delete/-exec mutate) and no `git branch` (bare args
 // create/delete branches); the find tool covers read-only searching.
 const GUARD_READONLY_BASH =
 	/^\s*(?:rtk\s+)?(git\s+(status|log|diff|show)|ls|cat|head|tail|wc|pwd|which|grep|rg|echo)\b/;
 // rtk rewrites cat/head into `rtk read <file> [--head-lines N]` before this
 // guard runs (rtk is a user extension, loaded before packages).
-const GUARD_RTK_READ = new RegExp(CONVENTIONS.patterns.rtkRead);
+const GUARD_RTK_READ = /^\s*rtk\s+read\s+\S+(?:\s+--head-lines\s+(\d+))?\s*$/;
 // Flags that turn a nominally read-only command into a write or an exec:
 // git --output writes a file, --ext-diff/--textconv run configured drivers,
 // rg --pre/--hostname-bin run a command.
 const GUARD_BASH_WRITE_FLAGS = /--(output|ext-diff|textconv|pre|hostname-bin)\b/;
 // Help/version/list inspection of the known CLIs in this setup. Named
 // binaries only: a generic "--help passes" rule would execute any script
-// that ignores the flag. Mutating subcommands (pi install/update/config,
-// orca agent launch/worktree create/terminal send, godot runs) stay blocked.
+// that ignores the flag. Mutating subcommands (pi install/update/remove/config,
+// orca agent launch/worktree create/terminal send, herdr agent/pane/workspace
+// write commands, godot runs) stay blocked.
 const GUARD_READONLY_CLI = new RegExp(
 	"^\\s*(?:" +
-		"(?:pi|orca|orca-ide)(?:\\s+[\\w-]+){0,2}\\s+(?:--help|-h)" +
-		"|(?:pi|orca|orca-ide|godot|godot4)\\s+(?:--version|-v)" +
+		"(?:pi|orca|orca-ide|herdr)(?:\\s+[\\w-]+){0,2}\\s+(?:--help|-h)" +
+		"|(?:pi|orca|orca-ide|herdr|godot|godot4)\\s+(?:--version|-v)" +
 		"|godot4?\\s+(?:--help|-h)" +
 		"|pi\\s+(?:mcp\\s+)?list(?:\\s+\\S+)*" +
 		"|orca(?:-ide)?\\s+status(?:\\s+\\S+)*" +
 		"|orca(?:-ide)?\\s+(?:agent|worktree|terminal|repo|automations|host|tab|emulator)\\s+list(?:\\s+\\S+)*" +
 		"|orca(?:-ide)?\\s+agent\\s+installed(?:\\s+\\S+)*" +
 		"|orca(?:-ide)?\\s+worktree\\s+(?:ps|current)(?:\\s+\\S+)*" +
+		"|herdr\\s+status(?:\\s+\\S+)*" +
+		"|herdr\\s+(?:agent|pane|workspace|worktree|tab|session)\\s+list(?:\\s+\\S+)*" +
 		")\\s*$",
 );
 
@@ -324,7 +339,7 @@ function isReadonlyBash(command: unknown): boolean {
 	if (/[>|;&`\n\r]|\$\(/.test(command)) return false;
 	if (GUARD_BASH_WRITE_FLAGS.test(command)) return false;
 	const rtkRead = command.match(GUARD_RTK_READ);
-	if (rtkRead) return rtkRead[1] === undefined || Number(rtkRead[1]) <= CONVENTIONS.thresholds.rtkReadMaxLines;
+	if (rtkRead) return rtkRead[1] === undefined || Number(rtkRead[1]) <= 80;
 	return GUARD_READONLY_BASH.test(command) || GUARD_READONLY_CLI.test(command);
 }
 
@@ -355,7 +370,6 @@ export function registerAskGuard(pi: ExtensionAPI): void {
 		armed =
 			GUARD_TRIGGER.test(event.prompt) &&
 			!GUARD_BYPASS.test(event.prompt) &&
-			!GUARD_DISPATCHED.test(event.prompt) &&
 			askAvailable();
 	});
 
