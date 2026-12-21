@@ -222,20 +222,27 @@ test("RPC sessions get a prompt guideline without preview", () => {
 });
 
 test("RPC cards stop after dismissal or abort", async () => {
+  const assertCancelledEnvelope = (result) => {
+    assert.equal(result.details.cancelled, true);
+    assert.deepEqual(result.content[0].type, "text");
+    const text = result.content[0].text;
+    assert.match(text, /cancelled/i);
+    assert.match(text, /\bstop\b/i);
+    assert.match(text, /do not guess/i);
+    assert.match(text, /do not modify files/i);
+    assert.match(text, /\bwait\b/i);
+    assert.match(text, /ask again/i);
+  };
+
   const dismissed = await rpcRun([single, multi], [pick("○ 1."), { kind: "select", answer: () => undefined }]);
-  assert.equal(dismissed.result.details.cancelled, true);
-  assert.match(dismissed.result.content[0].text, /cancelled/i);
-  assert.match(dismissed.result.content[0].text, /stop and wait/i);
-  assert.match(dismissed.result.content[0].text, /ask again/i);
-  assert.deepEqual(dismissed.result.content[0].type, "text");
+  assertCancelledEnvelope(dismissed.result);
 
   const controller = new AbortController();
   const aborted = await rpcRun([multi], [
     { kind: "select", answer: (opts) => { controller.abort(); return opts[0]; } },
   ], controller.signal);
   assert.equal(aborted.steps.length, 0);
-  assert.equal(aborted.result.details.cancelled, true);
-  assert.match(aborted.result.content[0].text, /stop and wait/i);
+  assertCancelledEnvelope(aborted.result);
 });
 
 test("long questions post the full text and keep the dialog title short", async () => {

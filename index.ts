@@ -27,7 +27,7 @@ const TOOL_DESCRIPTION =
 const PROMPT_SNIPPET = "";
 
 const CANCELLED_RESULT =
-	"The user cancelled the questionnaire without answering. Stop and wait for the user's next instruction, or ask again when needed.";
+	"The user cancelled the questionnaire without answering. Stop now: do not guess answers and do not modify files. Wait for the user's next instruction, or ask again when needed.";
 
 const PROMPT_GUIDELINES = [
 	"ask_user_question: Ask before executing ambiguous tasks (multiple rounds fine). Each question: 2-4 options, label <=60 chars, header <=16 chars. Put recommendations first with (Recommended); never add Other or Type something. Use multiSelect only for nonexclusive choices; preview only for useful single-select visual comparisons.",
