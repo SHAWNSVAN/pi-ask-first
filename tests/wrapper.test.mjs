@@ -177,6 +177,8 @@ test("RPC multi-select uses native toggle rows and keeps custom text until submi
   assert.deepEqual(result.details.answers[0].selected, ["B", "C"]);
   assert.equal(result.details.answers[0].answer, "mine; too");
   assert.equal(result.details.cancelled, false);
+  assert.match(result.content[0].text, /^User has answered your questions: /);
+  assert.match(result.content[0].text, /You can now continue with the user's answers in mind\.$/);
 });
 
 test("RPC cards allow going back, reviewing and editing earlier answers", async () => {
@@ -222,6 +224,10 @@ test("RPC sessions get a prompt guideline without preview", () => {
 test("RPC cards stop after dismissal or abort", async () => {
   const dismissed = await rpcRun([single, multi], [pick("○ 1."), { kind: "select", answer: () => undefined }]);
   assert.equal(dismissed.result.details.cancelled, true);
+  assert.match(dismissed.result.content[0].text, /cancelled/i);
+  assert.match(dismissed.result.content[0].text, /stop and wait/i);
+  assert.match(dismissed.result.content[0].text, /ask again/i);
+  assert.deepEqual(dismissed.result.content[0].type, "text");
 
   const controller = new AbortController();
   const aborted = await rpcRun([multi], [
@@ -229,6 +235,7 @@ test("RPC cards stop after dismissal or abort", async () => {
   ], controller.signal);
   assert.equal(aborted.steps.length, 0);
   assert.equal(aborted.result.details.cancelled, true);
+  assert.match(aborted.result.content[0].text, /stop and wait/i);
 });
 
 test("long questions post the full text and keep the dialog title short", async () => {

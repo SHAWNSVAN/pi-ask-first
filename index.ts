@@ -26,6 +26,9 @@ const TOOL_DESCRIPTION =
 
 const PROMPT_SNIPPET = "";
 
+const CANCELLED_RESULT =
+	"The user cancelled the questionnaire without answering. Stop and wait for the user's next instruction, or ask again when needed.";
+
 const PROMPT_GUIDELINES = [
 	"ask_user_question: Ask before executing ambiguous tasks (multiple rounds fine). Each question: 2-4 options, label <=60 chars, header <=16 chars. Put recommendations first with (Recommended); never add Other or Type something. Use multiSelect only for nonexclusive choices; preview only for useful single-select visual comparisons.",
 ];
@@ -435,6 +438,9 @@ export default function (pi: ExtensionAPI): void {
 									}
 								}
 								const result: any = await tool.execute(id, effective, signal, onUpdate, withRpcCards(ctx, effective, signal));
+								if (result?.details?.cancelled) {
+									result.content = [{ type: "text", text: CANCELLED_RESULT }];
+								}
 								for (const [short, full] of swaps) {
 									for (const part of result?.content ?? []) {
 										if (typeof part?.text === "string") part.text = part.text.split(short).join(full);
