@@ -3,7 +3,7 @@
   "version": "0.1.1",
   "type": "module",
   "description": "Lean Pi ask-user-question with a strong ask-first trigger. Personal fork of kunkun9527/rpiv-ask-user-question-lean.",
-  "license": "MIT",
+  "license": "SEE LICENSE IN LICENSE",
   "author": "SHAWNSVAN",
   "repository": {
     "type": "git",
