@@ -4,6 +4,7 @@ import { createJiti } from "jiti";
 
 const jiti = createJiti(import.meta.url, { moduleCache: false });
 const extension = (await jiti.import("../index.ts")).default;
+const { applyLocale, getActiveLocale } = await jiti.import("@juicesharp/rpiv-i18n");
 
 function createPi() {
   const tools = [];
@@ -162,6 +163,9 @@ const multi = {
     { label: "C", description: "c" },
   ],
 };
+const NOTE_ROW = "✎ Supplemental info (optional)";
+const NOTE_PICK = "✎ Supplemental info";
+const NOTE_TITLE = "Supplemental info (optional) — leave blank to clear";
 
 test("RPC multi-select uses native toggle rows and keeps custom text until submit", async () => {
   const { result, calls, steps } = await rpcRun([multi], [
@@ -199,11 +203,142 @@ test("RPC cards allow going back, reviewing and editing earlier answers", async 
   assert.ok(calls[3].payload.includes("◉ 2. Y — y"), "previous answer stays marked after going back");
   assert.equal(calls[4].payload[0], "☑ 1. A — a", "multi-select state survives navigation");
   assert.equal(calls[7].title, "Review your answers");
-  assert.deepEqual(calls[7].payload, ["✔ Submit answers", "1. [Single] One → X", "2. [Multi] Pick some → C"]);
+  assert.deepEqual(calls[7].payload, [
+    "✔ Submit answers",
+    "1. [Single] One → X",
+    "2. [Multi] Pick some → C",
+    NOTE_ROW,
+  ]);
   assert.equal(calls[10].payload[1], "1. [Single] One → own");
   assert.equal(result.details.answers[0].kind, "custom");
   assert.equal(result.details.answers[0].answer, "own");
   assert.deepEqual(result.details.answers[1].selected, ["C"]);
+});
+
+test("RPC review submits a trimmed global note into details and the envelope", async () => {
+  const { result, calls, steps } = await rpcRun([single, multi], [
+    pick("○ 1."),                    // Q1 → X (with preview)
+    pick("☐ 3."), pick("✔ Next"),   // Q2 → C
+    pick(NOTE_PICK),
+    typeText("  需要优先处理边界  "),
+    pick("✔ Submit"),
+  ]);
+
+  assert.equal(steps.length, 0);
+  const noteInputs = calls.filter((call) => call.kind === "input");
+  assert.equal(noteInputs.length, 1);
+  assert.equal(noteInputs[0].title, NOTE_TITLE);
+  assert.equal(noteInputs[0].payload, "");
+  const review = calls.filter((call) => call.title === "Review your answers").at(-1);
+  assert.equal(review.payload.at(-1), `${NOTE_ROW} — 需要优先处理边界`);
+
+  assert.equal(result.details.globalNote, "需要优先处理边界");
+  assert.equal(result.details.answers[0].preview, "line 1\n  indented");
+  assert.deepEqual(result.details.answers[1].selected, ["C"]);
+  const text = result.content[0].text;
+  assert.match(text, /^User has answered your questions: /);
+  assert.ok(text.endsWith("You can now continue with the user's answers in mind."));
+  const previewAt = text.indexOf("selected preview: line 1\n  indented.");
+  const noteAt = text.indexOf("global note: 需要优先处理边界.");
+  const suffixAt = text.indexOf("You can now continue with the user's answers in mind.");
+  assert.ok(previewAt >= 0 && noteAt > previewAt && suffixAt > noteAt, text);
+});
+
+test("RPC review edits and clears the global note", async () => {
+  const edited = await rpcRun([single, multi], [
+    pick("○ 2."), pick("☐ 1."), pick("✔ Next"),
+    pick(NOTE_PICK), typeText("first note"),
+    pick(NOTE_PICK), typeText("second note"),
+    pick("✔ Submit"),
+  ]);
+  assert.equal(edited.steps.length, 0);
+  const noteInputs = edited.calls.filter((call) => call.kind === "input");
+  assert.deepEqual(noteInputs.map((call) => call.payload), ["", "first note"]);
+  assert.equal(edited.result.details.globalNote, "second note");
+  assert.ok(edited.result.content[0].text.includes("global note: second note. You can now continue"));
+
+  const baseline = await rpcRun([single, multi], [
+    pick("○ 2."), pick("☐ 1."), pick("✔ Next"), pick("✔ Submit"),
+  ]);
+  const cleared = await rpcRun([single, multi], [
+    pick("○ 2."), pick("☐ 1."), pick("✔ Next"),
+    pick(NOTE_PICK), typeText("first note"),
+    pick(NOTE_PICK), typeText("   "),
+    pick("✔ Submit"),
+  ]);
+  const finalReview = cleared.calls.filter((call) => call.title === "Review your answers").at(-1);
+  assert.equal(finalReview.payload.at(-1), NOTE_ROW);
+  assert.equal("globalNote" in cleared.result.details, false);
+  assert.equal("globalNote" in baseline.result.details, false);
+  assert.deepEqual(cleared.result, baseline.result);
+  assert.doesNotMatch(cleared.result.content[0].text, /global note/);
+});
+
+test("RPC review discards a global note when the questionnaire is dismissed", async () => {
+  const { result, steps } = await rpcRun([single, multi], [
+    pick("○ 1."), pick("☐ 1."), pick("✔ Next"),
+    pick(NOTE_PICK), typeText("abandoned"),
+    { kind: "select", answer: () => undefined },
+  ]);
+  assert.equal(steps.length, 0);
+  assert.equal(result.details.cancelled, true);
+  assert.equal("globalNote" in result.details, false);
+  assert.doesNotMatch(result.content[0].text, /abandoned|global note/);
+});
+
+test("RPC review keeps the global note and multi-select state across navigation", async () => {
+  const { result, calls, steps } = await rpcRun([single, multi], [
+    pick("○ 2."),              // Q1 → Y
+    pick("☐ 1."), pick("✔ Next"), // Q2 → A
+    pick(NOTE_PICK), typeText("keep me"),
+    pick("2."),                // review → back to multi question
+    pick("☐ 3."), pick("✔ Next"), // Q2 keeps A and adds C
+    pick("✔ Submit"),
+  ]);
+  assert.equal(steps.length, 0);
+  assert.ok(calls.some((call) => call.kind === "select" && call.payload?.includes("☑ 1. A — a")));
+  const review = calls.filter((call) => call.title === "Review your answers").at(-1);
+  assert.equal(review.payload.at(-1), `${NOTE_ROW} — keep me`);
+  assert.deepEqual(result.details.answers[1].selected, ["A", "C"]);
+  assert.equal(result.details.globalNote, "keep me");
+  assert.ok(result.content[0].text.includes("global note: keep me. You can now continue"));
+});
+
+test("RPC review clips a long global note inline while submitting it in full", async () => {
+  const long = "补充".repeat(40);
+  const { result, calls, steps } = await rpcRun([single, multi], [
+    pick("○ 2."), pick("☐ 1."), pick("✔ Next"),
+    pick(NOTE_PICK), typeText(long),
+    pick("✔ Submit"),
+  ]);
+  assert.equal(steps.length, 0);
+  const review = calls.filter((call) => call.title === "Review your answers").at(-1);
+  assert.equal(review.payload.at(-1), `${NOTE_ROW} — ${long.slice(0, 59)}…`);
+  assert.equal(result.details.globalNote, long);
+  assert.ok(result.content[0].text.includes(`global note: ${long}.`));
+});
+
+test("RPC review localizes the supplemental info row in Chinese", async () => {
+  const previous = getActiveLocale();
+  applyLocale("zh");
+  try {
+    const { calls, steps } = await rpcRun([single, multi], [
+      pick("○ 2."), pick("☐ 1."), pick("✔"),
+      pick("✎ 补充信息"), typeText("细节"),
+      pick("✔"),
+    ]);
+    assert.equal(steps.length, 0);
+    const noteInput = calls.find((call) => call.kind === "input");
+    assert.equal(noteInput.title, "补充信息（可选）— 留空清除");
+    const reviews = calls.filter(
+      (call) => call.kind === "select" && call.payload?.at(-1)?.startsWith("✎ 补充信息"),
+    );
+    assert.equal(reviews.length, 2);
+    assert.equal(reviews[0].payload.at(-1), "✎ 补充信息（可选）");
+    assert.equal(reviews[1].payload.at(-1), "✎ 补充信息（可选） — 细节");
+  } finally {
+    applyLocale(previous);
+  }
 });
 
 test("RPC sessions get a prompt guideline without preview", () => {

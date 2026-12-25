@@ -118,7 +118,16 @@ function removeSchemaDescriptions(value: unknown, seen = new Set<object>()): voi
 const t = scope("@juicesharp/rpiv-ask-user-question");
 const LEAN_NAMESPACE = "@ssk_dev/rpiv-ask-user-question-lean";
 registerStrings(LEAN_NAMESPACE, {
-	zh: { back: "上一题" },
+	en: {
+		back: "Previous question",
+		"global_note.row": "✎ Supplemental info (optional)",
+		"global_note.title": "Supplemental info (optional) — leave blank to clear",
+	},
+	zh: {
+		back: "上一题",
+		"global_note.row": "✎ 补充信息（可选）",
+		"global_note.title": "补充信息（可选）— 留空清除",
+	},
 });
 const lt = scope(LEAN_NAMESPACE);
 
@@ -201,10 +210,13 @@ function summarize(q: Question, a: Answer): string {
 	return parts.length > 0 ? parts.join(", ") : "—";
 }
 
+type CardResult = { answers: Answer[]; globalNote: string };
+
 /** The whole questionnaire, or `undefined` when the user dismissed a card. */
-async function runCards(ui: DialogUI, questions: Question[], opts?: DialogOptions): Promise<Answer[] | undefined> {
+async function runCards(ui: DialogUI, questions: Question[], opts?: DialogOptions): Promise<CardResult | undefined> {
 	const answers: Answer[] = questions.map(() => ({ picked: [], custom: "" }));
 	const answered = questions.map(() => false);
+	let globalNote = "";
 	let position = 0;
 	for (;;) {
 		if (opts?.signal?.aborted) return undefined;
@@ -220,14 +232,28 @@ async function runCards(ui: DialogUI, questions: Question[], opts?: DialogOption
 			position = next >= 0 ? next : questions.length;
 			continue;
 		}
-		if (questions.length === 1) return answers;
+		if (questions.length === 1) return { answers, globalNote };
 		const submit = `✔ ${t("submit.label", "Submit answers")}`;
 		const rows = questions.map(
 			(q, i) => `${i + 1}. ${clip(headed(q), 60)} → ${summarize(q, answers[i])}`,
 		);
-		const chosen = await ui.select(t("review.heading", "Review your answers"), [submit, ...rows], opts);
+		const note = `${lt("global_note.row", "✎ Supplemental info (optional)")}${
+			globalNote ? ` — ${clip(oneLine(globalNote), 60)}` : ""
+		}`;
+		const chosen = await ui.select(t("review.heading", "Review your answers"), [submit, ...rows, note], opts);
 		if (chosen == null) return undefined;
-		if (chosen === submit) return answers;
+		if (chosen === submit) return { answers, globalNote };
+		if (chosen === note) {
+			// ui.input cannot prefill: the current note rides the placeholder and review row.
+			const typed = await ui.input(
+				lt("global_note.title", "Supplemental info (optional) — leave blank to clear"),
+				globalNote,
+				opts,
+			);
+			if (typed == null) continue;
+			globalNote = typed.trim();
+			continue;
+		}
 		const row = rows.indexOf(chosen);
 		if (row >= 0) position = row;
 	}
@@ -247,14 +273,21 @@ function repliesFor(questions: Question[], answers: Answer[]): Reply[] {
 	});
 }
 
-function withRpcCards<C extends { mode?: string; ui: DialogUI }>(ctx: C, params: unknown, signal?: AbortSignal): C {
-	if (ctx.mode !== "rpc") return ctx;
+function withRpcCards<C extends { mode?: string; ui: DialogUI }>(
+	ctx: C,
+	params: unknown,
+	signal?: AbortSignal,
+): { ctx: C; globalNote: () => string } {
+	if (ctx.mode !== "rpc") return { ctx, globalNote: () => "" };
 	const questions = (params as { questions?: Question[] }).questions ?? [];
 	let replies: Promise<Reply[] | undefined> | undefined;
+	let globalNote = "";
 	const reply = async (rows?: string[]) => {
-		replies ??= runCards(ctx.ui, questions, signal ? { signal } : undefined).then(
-			(answers) => answers && repliesFor(questions, answers),
-		);
+		replies ??= runCards(ctx.ui, questions, signal ? { signal } : undefined).then((cards) => {
+			if (!cards) return undefined;
+			globalNote = cards.globalNote;
+			return repliesFor(questions, cards.answers);
+		});
 		return (await replies)?.shift()?.(rows);
 	};
 	const ui = new Proxy(ctx.ui, {
@@ -265,13 +298,34 @@ function withRpcCards<C extends { mode?: string; ui: DialogUI }>(ctx: C, params:
 			return typeof member === "function" ? member.bind(target) : member;
 		},
 	});
-	return new Proxy(ctx, {
+	const wrapped = new Proxy(ctx, {
 		get(target, property) {
 			if (property === "ui") return ui;
 			const member = Reflect.get(target, property, target);
 			return typeof member === "function" ? member.bind(target) : member;
 		},
 	});
+	return { ctx: wrapped, globalNote: () => globalNote };
+}
+
+const ENVELOPE_PREFIX = "User has answered your questions:";
+const ENVELOPE_SUFFIX = "You can now continue with the user's answers in mind.";
+
+function applyGlobalNote(result: any, globalNote: string): void {
+	if (!globalNote || !result?.details || result.details.cancelled) return;
+	const part = result.content?.find(
+		(entry: any) =>
+			entry?.type === "text" &&
+			typeof entry.text === "string" &&
+			entry.text.startsWith(ENVELOPE_PREFIX) &&
+			entry.text.lastIndexOf(ENVELOPE_SUFFIX) >= 0,
+	);
+	if (!part) return;
+	result.details.globalNote = globalNote;
+	const suffixIndex = part.text.lastIndexOf(ENVELOPE_SUFFIX);
+	const head = part.text.slice(0, suffixIndex);
+	const sep = head.length > 0 && !head.endsWith(" ") ? " " : "";
+	part.text = `${head}${sep}global note: ${globalNote}. ${part.text.slice(suffixIndex)}`;
 }
 
 // Ask guard: opt-in per user turn. The wall arms only when this turn asks to
@@ -449,7 +503,8 @@ export default function (pi: ExtensionAPI): void {
 										}
 									}
 								}
-								const result: any = await tool.execute(id, effective, signal, onUpdate, withRpcCards(ctx, effective, signal));
+								const rpc = withRpcCards(ctx, effective, signal);
+								const result: any = await tool.execute(id, effective, signal, onUpdate, rpc.ctx);
 								if (result?.details?.cancelled) {
 									result.content = [{ type: "text", text: CANCELLED_RESULT }];
 								}
@@ -461,6 +516,7 @@ export default function (pi: ExtensionAPI): void {
 										if (a?.question === short) a.question = full;
 									}
 								}
+								applyGlobalNote(result, rpc.globalNote());
 								return result;
 							},
 						}));

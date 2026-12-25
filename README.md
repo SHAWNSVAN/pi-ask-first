@@ -11,7 +11,7 @@ A Pi extension for structured questions behind a compact tool prompt, with a per
 - Keeps model-facing metadata compact by removing schema descriptions and using one prompt guideline.
 - Repairs flattened single-question arguments, misplaced fields beside a one-item `questions` array, and missing headers derived from question text before validation. It does not overwrite supplied values.
 - Provides a per-turn ask-first guard: when the user asks to be questioned first, mutating tools and subagent dispatch stay blocked until `ask_user_question` is called, while read-only exploration and whitelisted read-only shell commands remain available.
-- In RPC hosts, presents questions as cards with back navigation and multi-select toggles; multi-question flows add a review step for editing earlier answers. The RPC prompt tells the model not to send previews.
+- In RPC hosts, presents questions as cards with back navigation and multi-select toggles; multi-question flows add a review step for editing earlier answers and adding an optional supplemental note, submitted as the questionnaire's global note. The RPC prompt tells the model not to send previews.
 - Posts questions longer than 160 normalized characters in full to the transcript, shows a shortened card title, and restores the full text in the tool result.
 
 ## Install
