@@ -349,6 +349,7 @@ function isReadonlyBash(command: unknown): boolean {
 export function registerAskGuard(pi: ExtensionAPI): void {
 	let asked = false;
 	let armed = false;
+	let originalPrompt: string | undefined;
 
 	// Structural anti-deadlock: a session without ask_user_question in its
 	// active set (e.g. executor, where it is disallowed) can never satisfy
@@ -367,12 +368,23 @@ export function registerAskGuard(pi: ExtensionAPI): void {
 		return true;
 	};
 
+	pi.on("input", (event) => {
+		if (event.source === "extension" || event.streamingBehavior) return;
+		originalPrompt = event.text;
+	});
+
 	pi.on("before_agent_start", (event) => {
-		if (event.messageType !== "user") return;
+		if (event.messageType !== "user") {
+			originalPrompt = undefined;
+			return;
+		}
+		const recorded = originalPrompt;
+		originalPrompt = undefined;
+		const prompt = recorded !== undefined && event.prompt.includes(recorded) ? recorded : event.prompt;
 		asked = false;
 		armed =
-			GUARD_TRIGGER.test(event.prompt) &&
-			!GUARD_BYPASS.test(event.prompt) &&
+			GUARD_TRIGGER.test(prompt) &&
+			!GUARD_BYPASS.test(prompt) &&
 			askAvailable();
 	});
 

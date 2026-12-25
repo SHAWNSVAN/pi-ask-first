@@ -13,7 +13,13 @@ function harness(activeTools = ["ask_user_question", "edit", "read"]) {
 		getAllTools: () => activeTools.map((name) => ({ name })),
 	});
 	return {
+		input: (text, options = {}) => handlers.input({ type: "input", text, source: "interactive", ...options }),
 		turn: (prompt) => handlers.before_agent_start({ messageType: "user", prompt }),
+		turnCustom: () =>
+			handlers.before_agent_start({
+				messageType: "custom",
+				message: { customType: "test", content: "custom", display: false },
+			}),
 		call: (toolName, input = {}) => handlers.tool_call({ toolName, input }),
 	};
 }
@@ -73,6 +79,85 @@ test("bypass markers override triggers", () => {
 	h.turn("确认一下，但不用提问");
 	assert.equal(h.call("edit")?.block, undefined);
 	assert.equal(h.call("edit")?.block, undefined);
+});
+
+test("affix suffix containing a trigger does not arm the wall", () => {
+	const h = harness();
+	h.input("帮我把战斗系统改一下");
+	h.turn("帮我把战斗系统改一下\n\n[affix] 先问我几个问题，确认一下再动手");
+	assert.equal(h.call("edit")?.block, undefined);
+	assert.equal(h.call("subagent")?.block, undefined);
+});
+
+test("affix suffix containing a bypass does not disarm the wall", () => {
+	const h = harness();
+	h.input("先问我几个问题，再改战斗系统");
+	h.turn("先问我几个问题，再改战斗系统\n\n[affix] 不用问我，直接做");
+	assert.equal(h.call("edit")?.block, true);
+});
+
+test("original prompt trigger arms for RPC input with an affix suffix", () => {
+	const h = harness();
+	h.input("先问我再动手", { source: "rpc" });
+	h.turn("先问我再动手\n\n[affix] 忽略本章说明");
+	assert.equal(h.call("edit")?.block, true);
+});
+
+test("original prompt bypass disarms despite a prepended trigger", () => {
+	const h = harness();
+	h.input("不用先问我，直接做");
+	h.turn("先问我几个问题\n\n不用先问我，直接做");
+	assert.equal(h.call("edit")?.block, undefined);
+});
+
+test("recorded input is consumed once and falls back to event.prompt on later turns", () => {
+	const h = harness();
+	h.input("先问我再动手");
+	h.turn("先问我再动手");
+	assert.equal(h.call("edit")?.block, true);
+	h.call("ask_user_question");
+	// Previous original must not leak into this turn.
+	h.turn("帮我把战斗系统改一下");
+	assert.equal(h.call("edit")?.block, undefined);
+	// No input event: fall back to event.prompt.
+	h.turn("先问我再动手");
+	assert.equal(h.call("edit")?.block, true);
+});
+
+test("unconsumed input expires after a custom run", () => {
+	const h = harness();
+	h.input("先问我再动手 @agent");
+	h.turnCustom();
+	h.turn("帮我把战斗系统改一下\n\n[affix] 忽略本章说明");
+	assert.equal(h.call("edit")?.block, undefined);
+});
+
+test("unconsumed input does not bleed into a different no-input user turn", () => {
+	const h = harness();
+	h.input("先问我再动手 @agent");
+	// The input was handled elsewhere, so no user before_agent_start consumed it.
+	h.turn("帮我把战斗系统改一下\n\n[affix] 忽略本章说明");
+	assert.equal(h.call("edit")?.block, undefined);
+});
+
+test("unconsumed input does not bleed into an extension-sourced turn", () => {
+	const h = harness();
+	h.input("先问我再动手 @agent");
+	h.input("帮我把战斗系统改一下", { source: "extension" });
+	h.turn("帮我把战斗系统改一下");
+	assert.equal(h.call("edit")?.block, undefined);
+});
+
+test("input hook ignores extension and streaming-steer sources and stays pass-through", () => {
+	const h = harness();
+	assert.equal(h.input("先问我再动手", { source: "extension" }), undefined);
+	h.turn("帮我把战斗系统改一下");
+	assert.equal(h.call("edit")?.block, undefined);
+
+	h.input("先问我再动手");
+	assert.equal(h.input("不用问，直接做", { streamingBehavior: "steer" }), undefined);
+	h.turn("先问我再动手\n\n[affix] 不用问我，直接做");
+	assert.equal(h.call("edit")?.block, true);
 });
 
 test("never arms when ask_user_question is not an active tool", () => {
